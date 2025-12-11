@@ -1,0 +1,563 @@
+```{r setup}
+    knitr::opts_knit$set(root.dir = normalizePath('~/data-thymus/')) 
+```
+
+```{r}
+library(Seurat)
+library(harmony)
+library(dplyr)
+library(stringr)
+```
+
+```{r}
+sample.tsv <- read.csv('./data/sample.metadata.csv')
+
+rownames(sample.tsv) <- sample.tsv$name
+
+hto.files <- list.files('./data/Protein/HTO/', recursive = T, pattern = '_HTO.txt')
+adt.files <- list.files('./data/Protein/ADT/', recursive = T, pattern = 'ADT.txt')
+rownames(sample.tsv) %>% gsub('T._', '',.) %>% gsub('-', '_',.)-> tmp.key
+sample.tsv$hto_file <- NA
+sample.tsv$adt_file <- NA
+for(i in 1:nrow(sample.tsv)){
+  if(length(hto.files %>% grep(paste0('_',tmp.key[i],'_'),.)) > 0){
+   sample.tsv$hto_file[i] <- hto.files[hto.files %>% grep(paste0('_',tmp.key[i],'_'),.)]
+  }
+   if(length(adt.files %>% grep(paste0('_',tmp.key[i],'_ADT'),.)) > 0){
+  sample.tsv$adt_file[i] <- adt.files[adt.files %>% grep(paste0('_',tmp.key[i],'_ADT'),.)]
+  }
+}
+
+sample.tsv$expected_pop <- NA
+sample.tsv$expected_pop[6:14] <- paste0(c("HTO-AM07-A07_HTO-AM08-A08", "HTO-AM09-A09_HTO-AM10-A10", "HTO-AM11-A11_HTO-AM12-A12", "HTO-AM01-A01_HTO-AM04-A04", "HTO-AM02-A02_HTO-AM05-A05", "HTO-AM03-A03_HTO-AM06-A06"), collapse = ',')
+sample.tsv$expected_pop[15:30] <- paste0(c("HTO-AM10-A10_HTO-AM14-A14", "HTO-AM09-A09_HTO-AM13-A13", "HTO-AM11-A11_HTO-AM15-A15", "HTO-AM04-A04_HTO-AM12-A12", "HTO-AM01-A01_HTO-AM05-A05","HTO-AM03-A03_HTO-AM07-A07", "HTO-AM02-A02_HTO-AM06-A06", "HTO-AM04-A04_HTO-AM08-A08"), collapse = ',')
+
+
+```
+
+ADT 
+```{r}
+adt.ft <- read.csv('./data/Protein/ADT/210409_ThymusDOGMA_2nd_ADT_Barcode_list.csv')
+```
+
+preprocess thymus4 hto/adt
+```{r}
+# hto.files.t4 <- list.files('./data/Protein/HTO/mThymus_Trial4_Tags/', recursive = T)
+# hto.files.t4[hto.files.t4 %>% grep('.*featurecounts.*',.)] -> hto.files.t4
+# hto.files.t4 %>% gsub('\\/featurecounts.*', '',.) %>% unique() -> hto.file.name
+# lapply(hto.file.name, function(n){
+#   bc <- read.table(paste0('./data/Protein/HTO/mThymus_Trial4_Tags/',n,"/featurecounts/output.barcodes.txt"), header=F)$V1
+#   ft <- read.table(paste0('./data/Protein/HTO/mThymus_Trial4_Tags/',n,"/featurecounts/output.genes.txt"), header=F)$V1
+#   mat <- Matrix::readMM(paste0('./data/Protein/HTO/mThymus_Trial4_Tags/',n,"/featurecounts/output.mtx"))
+#   rownames(mat) <- bc
+#   colnames(mat) <- ft
+#   mat %>% as.data.frame() %>% write.table(paste0('./data/Protein/HTO/mThymus_Trial4_Tags/',n,".txt"), col.names = T, row.names = T, quote = F, sep='\t')
+# })
+```
+
+```{r}
+# adt.files.t4 <- list.files('./data/Protein/ADT/mThymus_Trial4_Tags/', recursive = T)
+# adt.files.t4[adt.files.t4 %>% grep('.*featurecounts.*',.)] -> adt.files.t4
+# adt.files.t4 %>% gsub('\\/featurecounts.*', '',.) %>% unique() -> adt.file.name
+# lapply(adt.file.name, function(n){
+#   bc <- read.table(paste0('./data/Protein/ADT/mThymus_Trial4_Tags/',n,"/featurecounts/output.barcodes.txt"), header=F)$V1
+#   ft <- read.table(paste0('./data/Protein/ADT/mThymus_Trial4_Tags/',n,"/featurecounts/output.genes.txt"), header=F)$V1
+#   mat <- Matrix::readMM(paste0('./data/Protein/ADT/mThymus_Trial4_Tags/',n,"/featurecounts/output.mtx"))
+#   rownames(mat) <- bc
+#   colnames(mat) <- ft
+#   mat  %>% write.table(paste0('./data/Protein/ADT/mThymus_Trial4_Tags/',n,".txt"), col.names = T, row.names = T, quote = F, sep='\t')
+# })
+```
+
+
+```{r}
+lapply(rownames(sample.tsv), function(n){
+  print(paste('processing', n))
+  Read10X_h5(paste0('./data/', sample.tsv[n,]$cr_folder,'/filtered_feature_bc_matrix.h5'), use.names = TRUE, unique.features = TRUE) -> mat
+  mat <- mat$`Gene Expression`
+  singlets_bc <- read.csv(paste0('./data/', sample.tsv[n,]$cr_folder,'/filtered_feature_bc_matrix/scrub.tsv'), sep = ',')
+  rownames(singlets_bc) <- singlets_bc$barcode
+  se.obj <- CreateSeuratObject(counts=mat, assay='RNA')
+  se.obj$doublet_score <- singlets_bc[colnames(se.obj),]$score
+  se.obj$doublet_called <- singlets_bc[colnames(se.obj),]$called
+  rm(mat);gc()
+  #per sample qc
+  se.obj[["percent.mt"]] <- PercentageFeatureSet(se.obj, pattern = "^mt-")
+  se.obj$nFeature_RNA %>% quantile(probs=c(0.025,0.975)) -> qc.nFRNA
+  se.obj$nCount_RNA %>% quantile(probs=c(0.025,0.975)) -> qc.nCRNA
+
+  se.obj %>% subset(subset = nFeature_RNA > min(qc.nFRNA) & nFeature_RNA < max(qc.nFRNA) & percent.mt < 25  & nCount_RNA > min(qc.nCRNA) & nCount_RNA < max(qc.nCRNA)) -> se.obj
+  
+  if(!is.na(sample.tsv[n,]$hto_file)){
+      tmp <- read.table(paste0('./data/Protein/HTO/',sample.tsv[n,]$hto_file), header=T, row.names=1) %>% t()
+      pbmc.hashtag <- CreateSeuratObject(counts = tmp, assay='HTO')
+      pbmc.hashtag <- pbmc.hashtag %>% subset(nCount_HTO>5)
+      pbmc.hashtag <- NormalizeData(pbmc.hashtag, assay = "HTO", normalization.method = "CLR")
+      rownames(pbmc.hashtag@meta.data) <- paste0(rownames(pbmc.hashtag@meta.data),'-1')
+      RenameCells(pbmc.hashtag, new.names=rownames(pbmc.hashtag@meta.data)) -> pbmc.hashtag
+      ov_cells <- intersect(colnames(se.obj), colnames(pbmc.hashtag))
+      se.obj <- se.obj[,ov_cells]
+      pbmc.hashtag <- pbmc.hashtag[,ov_cells]
+      pbmc.hashtag <- HTODemux(pbmc.hashtag, assay = "HTO", positive.quantile = 0.90)
+      se.obj$HTO_classification <- pbmc.hashtag$HTO_classification
+      exp.pop <- sample.tsv[n,]$expected_pop %>% str_split(',') %>% unlist()
+      se.obj <- se.obj[,se.obj$HTO_classification %in% exp.pop]
+      rm(tmp); gc()
+  }else{
+      se.obj$HTO_classification <- NA
+  }
+  
+  #add adt 
+  tmp <- read.table(paste0('./data/Protein/ADT/',sample.tsv[n,]$adt_file), header=T, row.names=1) %>% t()
+  colnames(tmp) <- paste0(colnames(tmp), '-1')
+  keep.cells <- intersect(colnames(se.obj), colnames(tmp))
+  se.obj <- se.obj[,keep.cells]
+  se.obj[['ADT']] <- CreateAssayObject(counts = tmp[,keep.cells]) 
+  rm(tmp); gc()
+  
+  return(se.obj)
+}) -> se.objs
+se.objs <- c(se.objs, se.objs.t2, se.objs.t4)
+
+ 
+thymus.se <- merge(x=se.objs[[1]], y=se.objs[2:length(se.objs)], add.cell.ids=rownames(sample.tsv))
+tmp.df <- strsplit(colnames(thymus.se), split = "_") %>% do.call(rbind,.) %>% as.data.frame() %>% mutate(V4=paste0(V1,'_',V2))
+thymus.se$orig.ident <-  tmp.df$V1
+thymus.se$sample <-  tmp.df$V4
+# rm(se.objs); gc()
+```
+
+
+get HTO
+
+```{r}
+lapply(6:nrow(sample.tsv), function(n){
+  if(!is.na(sample.tsv[n,]$hto_file)){
+      tmp <- read.table(paste0('./data/Protein/HTO/',sample.tsv[n,]$hto_file), header=T, row.names=1) %>% t()
+      pbmc.hashtag <- CreateSeuratObject(counts = tmp, assay='HTO')
+      pbmc.hashtag <- pbmc.hashtag %>% subset(nCount_HTO>5)
+      pbmc.hashtag <- NormalizeData(pbmc.hashtag, assay = "HTO", normalization.method = "CLR")
+      rownames(pbmc.hashtag@meta.data) <- paste0(sample.tsv$name[n], '_',rownames(pbmc.hashtag@meta.data),'-1')
+      RenameCells(pbmc.hashtag, new.names=rownames(pbmc.hashtag@meta.data)) -> pbmc.hashtag
+      ov_cells <- intersect(colnames(thymus.se), colnames(pbmc.hashtag))
+      pbmc.hashtag <- pbmc.hashtag[,ov_cells]
+      rm(tmp); gc()
+  }
+  return(pbmc.hashtag)
+}) -> se.htos
+
+se.htos <- merge(x=se.htos[[1]], y=se.htos[2:length(se.htos)], add.cell.ids=NULL)
+match(colnames(se.hto), colnames(thymus.se))
+
+se.htos@meta.data <- cbind(se.htos@meta.data, thymus.se[,colnames(se.htos)]@meta.data)
+
+se.htos <- SplitObject(se.htos, split.by = "orig.ident")
+
+se.htos <- lapply(se.htos, function(x) {
+    x <- NormalizeData(x,normalization.method = "CLR",margin=2 )
+    VariableFeatures(x) <- rownames(x)
+    return(x)
+})
+features <- SelectIntegrationFeatures(object.list =se.htos)
+
+se.htos <- lapply(X = se.htos, FUN = function(x) {
+    x <- ScaleData(x, features = features, verbose = FALSE)
+    x <- RunPCA(x, features = features, verbose = FALSE, npcs=5)
+})
+
+anchors <- FindIntegrationAnchors(object.list = se.htos, reduction = 'rpca', dims = 1:5)
+
+se.htos.integrated <- IntegrateData(anchorset = anchors, dims = 1:5)
+se.htos.integrated[["mvi25.umap"]] <- thymus.se[,colnames(se.htos.integrated)][["mvi25.umap"]]
+saveRDS(se.htos.integrated , './data/se.htos.integrated.rds')
+```
+
+get HTO
+```{r}
+DefaultAssay(se.htos.integrated) <- 'integrated'
+FeaturePlot(se.htos.integrated, reduction = "mvi25.umap", features=rownames(se.htos.integrated), label = TRUE, combine = F, raster = T,  min.cutoff = 'q10', max.cutoff = 'q99', cols = c('#5E4FA2', '#3F96B7', '#88CFA4', '#D7EF9B', '#FFFFBF', '#FDD380', '#F88D51', '#DC494C', '#9E0142'), pt.size=0.005,order = TRUE, slot = 'data')
+```
+
+QC and filtering 
+```{r}
+thymus.se[["percent.mt"]] <- PercentageFeatureSet(thymus.se, pattern = "^mt-")
+
+VlnPlot(thymus.se, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), ncol = 3, pt.size = 0) + pretty_plot()-> p
+ggsave('./plots/rna_plots/seurat_qc.pdf', p,width=6, height=6)
+
+#thymus.se$nFeature_RNA %>% quantile(probs=c(0.025,0.975)) -> qc.nFRNA
+#thymus.se$nCount_RNA %>% quantile(probs=c(0.025,0.975)) -> qc.nCRNA
+
+#thymus.se %>% subset(subset = nFeature_RNA > min(qc.nFRNA) & nFeature_RNA < max(qc.nFRNA) & percent.mt < 25  & nCount_RNA > min(qc.nCRNA) & nCount_RNA < max(qc.nCRNA)) -> thymus.se.tmp
+
+
+#VlnPlot(thymus.se.tmp, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), ncol = 3, pt.size = 0) + pretty_plot()-> p
+#ggsave('./plots/rna_plots/seurat_qc_filtered.pdf', p,width=6, height=6)
+
+
+saveRDS(thymus.se,'./data/rna_data/thymus.se.rds')
+```
+
+```{r}
+thymus.se %>% NormalizeData() %>% FindVariableFeatures(nfeatures = 5000) %>% ScaleData() %>% RunPCA() %>% RunUMAP(dims=1:30) %>% FindNeighbors(dims=1:30) %>% FindClusters(resolution=0.1) -> thymus.se
+
+thymus.se %>% NormalizeData(assay = "ADT", normalization.method = "CLR") %>% ScaleData(assay = "ADT") -> thymus.se 
+```
+
+
+```{r}
+DimPlot(thymus.se, reduction = "umap", group.by = c('RNA_snn_res.0.1', 'doublet_called'), split.by = 'orig.ident',pt.size = .1, label = TRUE, combine = F, raster = T)
+```
+
+
+```{r}
+FeaturePlot(thymus.se, reduction = "umap", features=c('Cd4', 'Cd8a', 'Irf8', 'Ptprc'), label = TRUE, combine = F, raster = T)
+```
+```{r}
+FeaturePlot(thymus.se,reduction = "umap", features=c('surface.A0001-CD4','surface.A0002-CD8a','surface.A0096-CD45'), label = TRUE, combine = F, raster = T)
+```
+
+
+
+export rna cell names 
+```{r}
+thymus.se@meta.data %>% saveRDS(file='./data/rna_data/rna.metadata.rds')
+```
+
+filter by atac
+```{r}
+thymus.se <- thymus.se[,intersect(colnames(thymus.se), proj$cellNamesRna)]
+```
+
+```{r}
+DefaultAssay(thymus.se) <- 'RNA'
+thymus.se %>% NormalizeData() %>% FindVariableFeatures(nfeatures=5000) %>% ScaleData() %>% RunPCA() %>% RunUMAP(dims=1:30) -> thymus.se
+
+
+thymus.se %>% NormalizeData(assay = "ADT", normalization.method = "CLR") %>% ScaleData(assay = "ADT") -> thymus.se 
+```
+
+```{r}
+p<-DimPlot(thymus.se, reduction = "umap", group.by = c('clust'), split.by = 'orig.ident',pt.size = .1, label = TRUE, combine = T, raster = T)
+ggsave('./plots/rna_plots/rna_umap_clusters.pdf', p, width=15, height=6)
+```
+
+```{r}
+FeaturePlot(thymus.se, reduction = "umap", features=c('Cd4', 'Cd8a', 'Irf8', 'Ptprc'), label = TRUE, combine = F, raster = T)
+```
+```{r}
+FeaturePlot(thymus.se,reduction = "umap", features=c('surface.A0001-CD4','surface.A0002-CD8a','surface.A0096-CD45'), label = TRUE, combine = F, raster = T, max.cutoff = 0.975, min.cutoff = 0.025)
+```
+
+```{r}
+library(MuDataSeurat)
+library(Seurat)
+library(hdf5r)
+
+WriteH5MU(thymus.se, "./data/rna_data/thymus_rna_filtered.h5mu")
+```
+get peak matrix 
+```{r}
+ 
+rna.metadata <- readRDS("~/data-thymus/data/rna_data/rna.metadata.rds")
+peak.se <- getMatrixFromProject(proj[proj$cellNamesRna %in% rownames(rna.metadata),], useMatrix = 'PeakMatrix', threads = 2)
+
+
+```
+```{r}
+library(SingleCellExperiment)
+peak.se <- as(peak.se, 'SingleCellExperiment')
+sceasy::convertFormat(peak.se, from="sce", to="anndata",main_layer="PeakMatrix", drop_single_values=FALSE,
+                       outFile='./data/thymus_atac.h5ad')
+```
+
+
+
+```{r}
+DefaultAssay(thymus.se) <- 'ADT'
+thymus.se %>% NormalizeData( normalization.method = "CLR") %>% FindVariableFeatures(nfeatures=150) %>% ScaleData() %>% RunPCA(reduction.name = 'apca', verbose = FALSE)-> thymus.se
+
+thymus.se %>% RunUMAP(dims=1:30, reduction.name='aumap', reduction='apca' ) %>% FindNeighbors(dims=1:30, reduction='apca', assay='ADT') -> thymus.se
+```
+
+```{r}
+DimPlot(thymus.se, reduction = "aumap", group.by=c('orig.ident'),pt.size = .1, label = TRUE, combine = F, raster = T)
+```
+```{r}
+library(harmony)
+thymus.se %>% RunHarmony('orig.ident', reduction='apca', reduction.save='hapca') -> thymus.se
+thymus.se %>% RunUMAP(dims=1:30, reduction.name='haumap', reduction='hapca' ) -> thymus.se
+
+
+thymus.se %>% RunHarmony('orig.ident', reduction='pca', reduction.save='hpca') -> thymus.se
+thymus.se %>% RunUMAP(dims=1:30, reduction.name='humap', reduction='hpca' ) -> thymus.se
+```
+
+```{r}
+DimPlot(thymus.se, reduction = "haumap",group.by=c('orig.ident'),pt.size = .1, label = TRUE, combine = F, raster = T)
+
+```
+```{r}
+FeaturePlot(thymus.se,reduction = "umap", features=c('surface.A0001-CD4','surface.A0002-CD8a','surface.A0096-CD45','surface.A0198-IL7Ra'), slot='data', label = TRUE, combine = F, raster = T)
+```
+
+```{r}
+DimPlot(thymus.se, reduction = "humap",split.by=c('orig.ident'), group.by = c('clust'),pt.size = .1, label = TRUE, combine = T, raster = T) -> p
+ggsave('./plots/rna_plots/rna_humap_clusters.pdf', p, width=15, height=6)
+```
+
+
+```{r}
+tmp <- assay(thymuse_atac.tmp) %>% as.matrix()
+rownames(tmp) <- 1:10
+colnames(tmp) <- colnames(tmp) %>% gsub('#', '_', .)
+thymus.se[['ATAC']] <- CreateAssayObject(counts = tmp[,colnames(thymus.se)])
+
+
+proj[proj$cellNamesRna %in% colnames(thymus.se)] %>% getReducedDims() -> tmp
+rownames(tmp) <- rownames(tmp) %>% gsub('#', '_', .)
+colnames(tmp) <- colnames(tmp) %>% gsub('LSI', 'LSI_', .)
+tmp <- tmp[colnames(thymus.se),]
+
+thymus.se[["lsi"]] <- CreateDimReducObject(embeddings = tmp, key = "LSI_", assay = 'ATAC')
+
+```
+```{r}
+DefaultAssay(thymus.se) <- 'ATAC'
+thymus.se %>% RunUMAP(dims=1:30, reduction.name='lsiumap', reduction='lsi' ) -> thymus.se
+```
+```{r}
+p<- DimPlot(thymus.se, reduction = "lsiumap",group.by=c('clust'), split.by = c('orig.ident'),pt.size = .1, label = TRUE, combine = T, raster = T)
+ggsave('./plots/rna_plots/atac_umap_clusters.pdf', p, width=15, height=6)
+```
+```{r}
+thymus.se <- FindMultiModalNeighbors(
+  thymus.se, reduction.list = list("hpca", "hapca", 'lsi'), 
+  dims.list = list(1:30, 1:30, 1:30)
+)
+```
+```{r}
+thymus.se <- RunUMAP(thymus.se, nn.name = "weighted.nn", reduction.name = "wnn.umap", reduction.key = "wnnUMAP_")
+thymus.se <- FindClusters(thymus.se, graph.name = "wsnn", resolution = 1, verbose = T, algorithm = 3)
+```
+```{r}
+p <- DimPlot(thymus.se, reduction = 'wnn.umap', group.by = c('orig.ident', 'doublet_called'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)
+ggsave('./plots/rna_plots/wnn_umap_descriptive.pdf', p, width=15, height=6)
+
+
+p <- DimPlot(thymus.se, reduction = 'wnn.umap', group.by = c('wsnn_res.1'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)
+ggsave('./plots/rna_plots/wnn_umap_clusters.pdf', p, width=10, height=6)
+p
+```
+
+```{r}
+FeaturePlot(thymus.se,reduction = "wnn.umap", features=c('surface.A0001-CD4','surface.A0002-CD8a','surface.A0096-CD45'), label = F, combine = F, raster = T, min.cutoff = 'q5', max.cutoff = 'q95')
+```
+```{r}
+FeaturePlot(thymus.se, reduction = "wnn.umap", features=c('Cd4', 'Cd8a', 'Irf8', 'Ptprc', 'Klra1', 'Cpa3', 'Mpzl2', 'Foxp3', 'Car8', 'Tesc', 'S1pr1', 'Hmga2', 'Mpo'), label = F, combine = F, raster = T, min.cutoff = 'q5', max.cutoff = 'q95')
+```
+
+merge clusters to maxClusters
+
+```{r}
+set.seed(666)
+meanDR <- t(ArchR:::.groupMeans(t(thymus.se@reductions$wnn.umap@cell.embeddings), thymus.se$wsnn_res.1))
+hc <- hclust(dist(as.matrix(meanDR)))
+ct <- cutree(hc, 25)
+clust <- ArchR::mapLabels(
+        labels = thymus.se$wsnn_res.1 %>% as.character(), 
+        oldLabels = names(ct), 
+        newLabels = paste0(ct)
+      )
+thymus.se$clust <- clust %>% as.factor()
+table(thymus.se$clust)
+
+p <- DimPlot(thymus.se, reduction = 'wnn.umap', group.by = c('clust'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)
+p
+```
+
+```{r}
+p <- DimPlot(thymus.se, reduction = 'wnn.umap', split.by = c('orig.ident'), group.by=c('clust'),label = TRUE, repel = TRUE, label.size = 2.5, combine = T)
+ggsave('./plots/rna_plots/wnn_umap_clusters_clust.pdf', p, width=15, height=6)
+
+```
+
+export wnn 
+```{r}
+thymus.se@reductions$wnn.umap@cell.embeddings %>% write.csv(file='./data/wnn_umap.csv', row.names = T, col.names = T, quote = F)
+
+thymus.se$clust %>% as.data.frame() %>% write.csv(file='./data/wnn_cluster_25.csv', row.names = T, quote = F, col.names = F)
+```
+
+add multivi 25 dim
+```{r}
+multivi.25 <- read.table('./data/mvi_latent_25.csv', header = T, sep=',') %>% tibble::column_to_rownames('X') %>% as.matrix()
+
+colnames(multivi.25) <- colnames(multivi.25) %>% gsub('mvi', 'mvi25_', .)
+multivi.25 <- multivi.25[colnames(thymus.se),]
+
+thymus.se[["mvi25"]] <- CreateDimReducObject(embeddings = multivi.25, key = "mvi25_", assay = 'RNA')
+```
+
+```{r}
+thymus.se <- RunUMAP(thymus.se, dims=1:25, reduction.name = "mvi25.umap", reduction.key = "mvi25UMAP_", reduction='mvi25' )
+```
+```{r}
+DefaultAssay(thymus.se) <- 'RNA'
+FeaturePlot(thymus.se, reduction = "mvi25.umap", features=c('Cd4', 'Cd8a', 'Irf8', 'Ptprc', 'Klra1', 'Cpa3', 'Mpzl2', 'Foxp3', 'Car8', 'Tesc', 'S1pr1', 'Hmga2', 'Mpo'), label = F, combine = F, raster = T, min.cutoff = 'q5', max.cutoff = 'q98')
+```
+```{r}
+DimPlot(thymus.se, reduction = 'mvi25.umap', split.by=c('orig.ident'), group.by = c('clust'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)
+```
+add cell cycle score
+```{r}
+s.genes <- cc.genes$s.genes %>% str_to_title()
+g2m.genes <- cc.genes$g2m.genes %>% str_to_title()
+DefaultAssay(thymus.se) <- "RNA"
+thymus.se <- CellCycleScoring(thymus.se, s.features = s.genes, g2m.features = g2m.genes, set.ident = F)
+```
+```{r}
+FeaturePlot(thymus.se, reduction = "mvi25.umap", features=c('G2M.Score', 'S.Score'), label = F, combine = F, raster = T, min.cutoff = 'q2', max.cutoff = 'q98')
+```
+
+```{r}
+thymus.se %>% FindNeighbors(reduction = "mvi25",dims = 1:25, graph.name='nn.mvi25') -> thymus.se
+thymus.se <- FindClusters(thymus.se, graph.name = "nn.mvi25", resolution = 3, verbose = T, algorithm = 3)
+```
+```{r}
+DimPlot(thymus.se, reduction = 'mvi25.umap', group.by = c('nn.mvi25_res.3'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)
+thymus.se$clust2 <- thymus.se$nn.mvi25_res.3
+
+saveRDS(thymus.se$clust2, './data/rna_data/thymus.se.clust2.rds')
+```
+```{r}
+# meanDR <- t(ArchR:::.groupMeans(t(thymus.se@reductions$mvi25@cell.embeddings), thymus.se$nn.mvi25_res.3))
+# hc <- hclust(dist(as.matrix(meanDR)))
+# ct <- cutree(hc, 66)
+# clust <- ArchR::mapLabels(
+#         labels = thymus.se$nn.mvi25_res.3 %>% as.character(), 
+#         oldLabels = names(ct), 
+#         newLabels = paste0(ct)
+#       )
+# thymus.se$clust2 <- clust %>% as.factor()
+# table(thymus.se$clust2)
+```
+```{r}
+DimPlot(thymus.se, reduction = 'mvi25.umap', group.by = c('clust2'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T, pt.size = 0.01) ->p 
+ggsave(filename = './plots/umap_multivi_donor_clust2.pdf', plot = p, width = 15, height = 12)
+```
+```{r}
+thymus.se@reductions$mvi25.umap@cell.embeddings %>% write.csv('./data/mvi_latent_25_umap.csv')
+thymus.se$clust %>% as.data.frame() %>% write.csv('./data/mvi_latent_25_clust_32.csv')
+```
+
+```{r}
+thymus.se <- thymus.se[,thymus.se$clust != 32]
+```
+
+
+```{r}
+thymus.se %>% NormalizeData(assay = "ADT", normalization.method = "CLR",margin=2) -> thymus.se 
+```
+
+```{r}
+FeaturePlot(thymus.se,reduction = 'mvi25.umap', features=rownames(thymus.se[['ADT']])[1:5], label = F, combine = F, raster = T, min.cutoff = 'q5', max.cutoff = 'q95') -> p
+p
+```
+integrate ADT again
+```{r}
+tmp.adt <- CreateSeuratObject(counts=thymus.se[['ADT']]@counts, meta.data = thymus.se@meta.data, assay='ADT')
+tmp.adt.list <- SplitObject(tmp.adt, split.by = "orig.ident")
+
+tmp.adt.list <- lapply(tmp.adt.list, function(x) {
+    x <- NormalizeData(x,normalization.method = "CLR",margin=2 )
+    VariableFeatures(x) <- rownames(x)
+    return(x)
+})
+features <- SelectIntegrationFeatures(object.list =tmp.adt.list)
+
+tmp.adt.list <- lapply(X = tmp.adt.list, FUN = function(x) {
+    x <- ScaleData(x, features = features, verbose = FALSE)
+    x <- RunPCA(x, features = features, verbose = FALSE)
+})
+
+anchors <- FindIntegrationAnchors(object.list = tmp.adt.list, 
+    dims = 1:30)
+
+tmp.adt.integrated <- IntegrateData(anchorset = anchors, dims = 1:30)
+```
+
+```{r}
+thymus.se[['ADT_integrated']] <- tmp.adt.integrated[,colnames(thymus.se)]@assays$integrated
+```
+
+
+```{r}
+DefaultAssay(thymus.se) <- 'ADT_integrated'
+FeaturePlot(thymus.se,reduction = 'mvi25.umap', features=c('surface.A0090-mIgG1k','surface.A0091-mIgG2ak','surface.A0552-Neuropilin1', 'surface.A0001-CD4', 'surface.A0014-CD11b','surface.A0557-CD38', 'surface.A0566-CD301b','surface.A0879-IL21R', 'surface.A0121-TCRcd'), label = F, combine = F, raster = T, min.cutoff = 'q5', max.cutoff = 'q99', cols = c('#5E4FA2', '#3F96B7', '#88CFA4', '#D7EF9B', '#FFFFBF', '#FDD380', '#F88D51', '#DC494C', '#9E0142'), pt.size=0.005,order = TRUE, slot = 'data') -> p
+p
+
+```
+
+project previous label
+```{r}
+prev.cell.anno.files <- list.files('./data/rna_data/cell_anno/', full.names = T)
+prev.cell.anno.name <- basename(prev.cell.anno.files) %>% gsub('.txt', '',.)
+lapply(seq_along(prev.cell.anno.files), function(i){
+  tmp.df <- read.table(prev.cell.anno.files[i])
+  tmp.df$x %>% gsub('-.*', '-1',.) -> tmp.df$x
+  tmp.df$clust <- prev.cell.anno.name[i]
+  return(tmp.df)
+}) %>% do.call(rbind, .) -> prev.cell.df
+prev.cell.df %>% dplyr::filter(!duplicated(x)) %>% dplyr::mutate(donor=gsub('C.*', '', clust)) %>% dplyr::mutate(search=paste0(donor,x))-> prev.cell.df
+colnames(thymus.se) %>% gsub('_.*-.*_','_',.) -> tmp.colname
+prev.cell.df$match <- match(prev.cell.df$search, tmp.colname)
+prev.cell.df %>% dplyr::filter(!is.na(match)) -> prev.cell.df
+thymus.se$prev.lab <- 'others'
+thymus.se$prev.lab[prev.cell.df$match] <- prev.cell.df$clust
+
+DimPlot(thymus.se, reduction = 'mvi25.umap', group.by = c('prev.lab'),split.by=c('orig.ident'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)  -> p 
+ggsave(filename = './plots/umap_multivi_prev_lab_orig.ident.pdf', plot = p, width = 30, height = 8)
+```
+
+cell type annotation
+```{r}
+thymus.se.clust2 <- readRDS("/home/yhc_stanford_edu/data-thymus/data/rna_data/thymus.se.clust2.rds")
+thymus.se$clust2 <- thymus.se.clust2[colnames(thymus.se)]
+
+cell.anno <- read.csv('./data/rna_data/20230421_clusters_firstpass.csv')
+
+thymus.se$ct1 <- cell.anno$Lowres_ID[match(thymus.se$clust2, cell.anno$Cluster)]
+#thymus.se <- thymus.se[,!is.na(thymus.se$ct1)]
+lapply(seq_along(cell.anno$Lowres_ID), function(i){
+  if(cell.anno$Hires_ID[i]==''){
+    return(cell.anno$Lowres_ID[i])
+  }else{
+    return(cell.anno$Hires_ID[i])
+  }
+}) %>% unlist() -> tmp.cell.anno
+names(tmp.cell.anno) <- seq_along(tmp.cell.anno) -1
+thymus.se$ct2 <- tmp.cell.anno[thymus.se$clust2 %>% as.character()]
+```
+
+```{r}
+DimPlot(thymus.se, reduction = 'mvi25.umap', group.by = c('ct1'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)  -> p 
+ggsave(filename = './plots/umap_multivi_ct1.pdf', plot = p, width = 10, height = 8)
+
+DimPlot(thymus.se, reduction = 'mvi25.umap', group.by = c('ct2'), label = TRUE, repel = TRUE, label.size = 2.5, combine = T)  -> p 
+ggsave(filename = './plots/umap_multivi_ct2_rm_tech.pdf', plot = p, width = 20, height = 8)
+
+```
+
+
+remove technical artifact
+
+```{r}
+thymus.se <- thymus.se[,!(thymus.se$clust2 %in% c(40,49,45))]
+```
+
+
+```{r}
+
+```
+

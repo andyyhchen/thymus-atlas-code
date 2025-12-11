@@ -1,0 +1,80 @@
+```{r setup}
+    knitr::opts_knit$set(root.dir = normalizePath('~/data-thymus/')) 
+```
+
+
+```{r}
+sample.tsv <- read.csv('./data/sample.metadata.csv')
+rownames(sample.tsv) <- sample.tsv$name
+```
+
+```{r}
+
+```
+
+```{r}
+tmp <- read.table(paste0('./data/Protein/HTO/',sample.tsv[n,]$hto_file), header=T, row.names=1) %>% t()
+pbmc.hashtag <- CreateSeuratObject(counts = tmp, assay='HTO')
+pbmc.hashtag <- pbmc.hashtag %>% subset(nCount_HTO>5)
+pbmc.hashtag <- NormalizeData(pbmc.hashtag, assay = "HTO", normalization.method = "CLR")
+
+#
+rownames(pbmc.hashtag@meta.data) <- paste0(rownames(pbmc.hashtag@meta.data),'-1')
+RenameCells(pbmc.hashtag, new.names=rownames(pbmc.hashtag@meta.data)) -> pbmc.hashtag
+
+```
+```{r}
+n<-'T2_F2-B11'
+
+Read10X_h5(paste0('./data/', sample.tsv[n,]$cr_folder,'/filtered_feature_bc_matrix.h5'), use.names = TRUE, unique.features = TRUE) -> mat
+  mat <- mat$`Gene Expression`
+  singlets_bc <- read.csv(paste0('./data/', sample.tsv[n,]$cr_folder,'/filtered_feature_bc_matrix/scrub.tsv'), sep = ',')
+  rownames(singlets_bc) <- singlets_bc$barcode
+  se.obj <- CreateSeuratObject(counts=mat, assay='RNA')
+  se.obj$doublet_score <- singlets_bc[colnames(se.obj),]$score
+  se.obj$doublet_called <- singlets_bc[colnames(se.obj),]$called
+  rm(mat); gc();
+  
+  se.obj[["percent.mt"]] <- PercentageFeatureSet(se.obj, pattern = "^mt-")
+  se.obj$nFeature_RNA %>% quantile(probs=c(0.025,0.975)) -> qc.nFRNA
+  se.obj$nCount_RNA %>% quantile(probs=c(0.025,0.975)) -> qc.nCRNA
+
+  se.obj %>% subset(subset = nFeature_RNA > min(qc.nFRNA) & nFeature_RNA < max(qc.nFRNA) & percent.mt < 25  & nCount_RNA > min(qc.nCRNA) & nCount_RNA < max(qc.nCRNA)) -> se.obj
+```
+
+
+
+```{r}
+ov_cells <- intersect(colnames(se.obj), colnames(pbmc.hashtag))
+se.obj <- se.obj[,ov_cells]
+pbmc.hashtag <- pbmc.hashtag[,ov_cells]
+pbmc.hashtag <- HTODemux(pbmc.hashtag, assay = "HTO", positive.quantile = 0.9)
+```
+
+```{r}
+se.obj@meta.data <- cbind(se.obj@meta.data, pbmc.hashtag@meta.data)
+se.obj@meta.data$HTO_classification %>% table() %>% sort() %>% tail(6) %>% names() ->  populations
+se.obj %>% subset(HTO_classification %in% populations) -> se.obj
+se.obj %>% NormalizeData() %>% FindVariableFeatures(nfeatures = 5000) %>% ScaleData() %>% RunPCA() %>% RunUMAP(dims=1:30) %>% FindNeighbors(dims=1:30) %>% FindClusters(resolution=0.1) -> se.obj
+```
+
+```{r}
+
+
+```
+
+```{r}
+DimPlot(se.obj, reduction = "umap", group.by = c('RNA_snn_res.0.1', 'doublet_called', 'HTO_classification'), split.by = 'orig.ident', label = TRUE, combine = F, raster = T)
+```
+```{r}
+FeaturePlot(se.obj, reduction = "umap", features=c('Cd4', 'Cd8a', 'Irf8'), label = TRUE, combine = F, raster = T)
+```
+```{r}
+
+```
+
+ADT
+```{r}
+tmp <- read.table(paste0('./data/Protein/ADT/',sample.tsv[n,]$adt_file), header=T, row.names=1) %>% t()
+```
+

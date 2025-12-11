@@ -1,0 +1,460 @@
+```{r setup}
+    knitr::opts_knit$set(root.dir = normalizePath('~/data-thymus/')) 
+```
+
+```{r}
+library(ArchR)
+library(dplyr)
+set.seed(666)
+addArchRGenome('mm10')
+addArchRThreads(8)
+```
+
+```{r}
+proj <- loadArchRProject('./data/thymus_atac')
+sample.tsv <- read.csv('./data/sample.metadata.csv')
+proj$donor <- sample.tsv$donor[match(proj$Sample, sample.tsv$name)]
+```
+
+```{r}
+# proj %>% addUMAP(
+#      reducedDims = 'IterativeLSI',
+#      force = T,
+#      dimsToUse = 1:30) -> proj
+```
+
+
+
+
+```{r}
+plotEmbedding(proj, name=c('Sample', 'Clusters', 'log10(nFrags)', 'TSSEnrichment', 'donor', "DoubletScore", "DoubletEnrichment"), rastr = T, plotAs = 'points') -> p
+plotPDF(p, name='umap_sample_descripitions.pdf', ArchRProj = proj, addDOC = F)
+```
+
+```{r}
+#saveArchRProject(proj)
+```
+
+```{r}
+rna.metadata <- readRDS("~/data-thymus/data/rna_data/rna.metadata.rds")
+proj$cellNamesRna <- proj$cellNames %>% gsub('#','-',.)
+```
+
+```{r}
+# proj[proj$cellNamesRna %in% colnames(thymus.se)] %>% getReducedDims() -> tmp
+# rownames(tmp) <- rownames(tmp) %>% gsub('#', '_', .)
+# tmp%>% write.csv(file='./data/atac_lsi.csv', row.names = T, col.names = T, quote = F)
+```
+add expression matrix
+```{r}
+# DefaultAssay(thymus.se) <- 'RNA'
+# seRNA <- as.SingleCellExperiment(thymus.se, assay='RNA')
+# seRNA %>% as('SummarizedExperiment') -> seRNA
+# rownames(seRNA) <- rownames(thymus.se)
+```
+
+```{r}
+# proj <- proj[match(colnames(seRNA), proj$cellNamesRna),]
+# colnames(seRNA) <- proj$cellNames[match(colnames(seRNA), proj$cellNamesRna)]
+# genes <- getGenes(proj)
+# keep.gene <- intersect(rownames(seRNA), genes$symbol)
+# seRNA <- seRNA[keep.gene,]
+# 
+# rowRanges(seRNA) <- genes[match(rownames(seRNA), genes$symbol)]
+# rownames(seRNA) <- rowData(seRNA)$symbol
+# proj <- addGeneExpressionMatrix(proj, seRNA, threads = 4, force = T)
+```
+add multivi latent dimension
+
+```{r}
+# multivi.25 <- read.table('./data/mvi_latent_25.csv', header = T, sep=',') %>% tibble::column_to_rownames('X') %>% as.matrix()
+# multivi.25 <- multivi.25[proj$cellNamesRna,]
+# rownames(multivi.25) <- proj$cellNames
+# 
+# cellDepth <- (function(){
+#   df <- getCellColData(ArchRProj = proj, select = 'nFrags')
+#   v <- df[,1]
+#   names(v) <- rownames(df)
+#   v
+# })()
+# cellDepth <- log10(cellDepth + 1)
+# 
+# proj@reducedDims[['multivi']] <- SimpleList(
+#   matRD = ArchR:::.scaleDims(multivi.25),
+#   scaleDims=F,
+#   corToDepth = list(scaled=abs(cor(ArchR:::.scaleDims(multivi.25 ), cellDepth[rownames(multivi.25 )], method = 'spearman')),
+#                     none=abs(cor(multivi.25 , cellDepth[rownames(multivi.25 )], method = 'spearman')))
+# )
+```
+
+```{r}
+# proj %>% addUMAP(reducedDims = 'multivi', name='multivi_umap', force = T, dimsToUse = 1:25) -> proj
+
+```
+
+```{r}
+# proj %>% addClusters(reducedDims = 'multivi', name='multivi_clusters', force=T,resolution = 0.8, maxClusters=30) -> proj
+```
+
+```{r}
+plotEmbedding(proj, name=c('Sample', 'log10(nFrags)', 'TSSEnrichment', 'donor', "DoubletScore", "DoubletEnrichment"), rastr = T, embedding ='multivi_umap', plotAs = 'point',size=0.1) -> p
+plotPDF(p, name = 'multivi_umap_sample_des.pdf', addDOC = F, ArchRProj = proj, width=10, height=10)
+```
+```{r}
+# proj@cellColData$doublet_called <- seRNA[,proj$cellNames]$doublet_called
+# plotEmbedding(proj[proj$doublet_called == 'False',], name=c('doublet_called'), rastr = T, embedding ='multivi_umap', sampleCells = 80000)
+```
+```{r}
+# multivi_umap_se <- read.table('./data/mvi_latent_25_umap.csv', header = T, sep=',') %>%  tibble::column_to_rownames('X') %>% as.matrix() %>% as.data.frame()
+# multivi_umap_se <- multivi_umap_se[proj$cellNamesRna,]
+# rownames(multivi_umap_se) <-proj$cellNames
+# colnames(multivi_umap_se) <- c('multivi_umap_se#UMAP_1', 'multivi_umap_se#UMAP_2')
+# proj@embeddings$multivi_umap_se <- list(df=multivi_umap_se)
+```
+
+
+```{r}
+plotEmbedding(proj[proj$doublet_called == 'False',], name=c('doublet_called'), rastr = T, embedding ='multivi_umap_se', sampleCells = 80000)
+```
+
+```{r}
+multivi.clust.25 <- read.table('./data/mvi_latent_25_clust_25.csv', header = T, sep=',') %>%  tibble::column_to_rownames('X') 
+colnames(multivi.clust.25) <- 'clust'
+multivi.clust.25 <- multivi.clust.25[proj$cellNamesRna,]
+rownames(multivi.clust.25) <-proj$cellNames
+proj$clust_25 <- multivi.clust.25$clust
+proj$clust_25  <- paste0('C', proj$clust_25 )
+
+```
+```{r}
+multivi.clust.32 <- read.table('./data/mvi_latent_25_clust_32.csv', header = T, sep=',') %>%  tibble::column_to_rownames('X') 
+colnames(multivi.clust.32) <- 'clust'
+multivi.clust.32 <- multivi.clust.32[proj$cellNamesRna,,drop=F]
+rownames(multivi.clust.32) <-proj$cellNames
+proj$clust_32 <- multivi.clust.32$clust
+proj$clust_32  <- paste0('C', proj$clust_32 )
+```
+
+```{r}
+proj <- proj[proj$clust_32 != 'C32', ]
+proj$clust_32 <- factor(proj$clust_32, levels=paste0('C',1:31))
+plotEmbedding(proj, name=c('Clusters_final'), rastr = T, embedding ='multivi_umap_se', size = 0.01, plotAs = 'points') -> p
+plotPDF(p, name = 'multivi_umap_Clusters_final.pdf', addDOC = F, ArchRProj = proj, width=10, height=10)
+```
+
+```{r}
+proj$Clusters_final <- proj$clust_32
+diff.gene.markers.se <- getMarkerFeatures(proj, groupBy = 'Clusters_final', useMatrix = "GeneExpressionMatrix", maxCells = 2000, threads = 4)
+diff.gene.markers <- getMarkers(diff.gene.markers.se, cutOff = "FDR<=0.05 & Log2FC >= 0.5")
+diff.gene.markers.top10 <- lapply(names(diff.gene.markers), function(n){
+  diff.gene.markers[[n]] %>% as.data.frame()%>% dplyr::arrange(desc(Log2FC)) %>% head(10)
+})
+
+lapply(names(diff.gene.markers), function(n){
+  diff.gene.markers[[n]] %>% as.data.frame()%>% dplyr::arrange(desc(Log2FC)) %>% write.csv(file=paste0('./output/diff.genes.clusters_final.',n, '.csv'), row.names = T, col.names = T, quote = F)
+})
+
+plotMarkerHeatmap(diff.gene.markers.se,cutOff = "FDR<=0.05 & Log2FC >= 2.5", nLabel = 5, nPrint = 5) -> p
+plotPDF(p, name='RNA_marker_heatmap.pdf', ArchRProj = proj, addDOC = F, width=10, height=40)
+```
+
+```{r}
+proj <- addImputeWeights(proj, reducedDims = 'multivi',dimsToUse = 1:25,threads = 4)
+```
+
+```{r}
+plotEmbedding(proj, name=c('Snca', 'Hba-a2', 'Ms4a1', 'Spi1', 'Mpeg1', 'Cpa3','Hes1','Mpzl2','Esco2','Mki67','Insl5','Slc7a11','Rag1','Ccr4','Ifit1','Iigp1','Chl1','Tesc','Gpr83','S1pr1','Slfn1','CD7','Dapl1','Nkg7','Egr2','Nr4a3','Tnfrsf4','Tnfrsf9','Foxp3','Slc22a2','Lad1','Klra1','Klrb1a'), colorBy = "GeneExpressionMatrix"  ,rastr = T, embedding ='multivi_umap_se', size = 0.1, plotAs = 'points', log2Norm = T, threads = 8) -> p
+plotPDF(p, name='RNA_umap.pdf', ArchRProj = proj, addDOC = F, width=6, height=6)
+```
+
+
+```{r}
+plotEmbedding(proj, name=c('Cd4', 'Cd8a', 'Irf8', 'Ptprc', 'Klra1', 'Cpa3', 'Mpzl2', 'Foxp3', 'Car8', 'Tesc', 'S1pr1', 'Hmga2', 'Mpo'), colorBy = "GeneScoreMatrix"  ,rastr = T, embedding ='multivi_umap_se', size = 0.1, plotAs = 'points', log2Norm = T)
+```
+
+add ADT
+```{r}
+
+adt_mat <- Matrix::Matrix(thymus.se[['ADT_integrated']]@data, sparse = T)
+#get rowranges 
+
+chr.size <- getChromSizes(proj)[1:19]
+geneGR <- CreateGR(rownames(adt_mat), nchr=length(chr.size), chromlength=width(chr.size))
+adt_mat <- adt_mat[,proj$cellNamesRna]
+colnames(adt_mat) <- proj$cellNames
+
+seADT <- SummarizedExperiment(assays = SimpleList(ADT=adt_mat),
+                           rowRanges = geneGR)
+colnames(seADT) <- colnames(adt_mat)
+
+proj <- addGeneExpressionMatrix(input = proj, seRNA = seADT, isADT=T, force=T, threads=6)
+```
+
+
+
+generate random GR for store ADT
+```{r}
+CreateGR <- function(gnNames=NULL, nchr=1, chromlength=10000 , widthMin=100, widthMax=1e4) {
+## ng: number of genes
+## nchr: number of chromosomes
+## withMin/WidthMax: min/max gene size
+## chromLength: vector of chromosome lengths
+ng <- length(gnNames)
+# Check
+if (length(chromlength) != nchr) {
+    stop("length(chromlength) is not equal to number of chromosomes (nchr)")
+}
+
+#Number of genes on each chromosome
+##Proportion of the genome for each chromosome
+ChromProp <- chromlength/sum(chromlength)
+##Number of genes per chromosome
+GeneNumberByChr <- round(ChromProp*ng,0)
+if (sum(GeneNumberByChr) != ng) {
+    GeneNumberByChr[1] <- GeneNumberByChr[1] + ng - sum(GeneNumberByChr)
+}
+
+#Chromosomes
+chrNames <- paste0("chr", 1:nchr)
+gnChr <- S4Vectors::Rle(rep(chrNames, 
+                            times=GeneNumberByChr))
+
+#Strands
+gnStrand <- S4Vectors::Rle(sample(c("+", "-"), 
+                                 size = ng, 
+                                 replace = TRUE))
+
+#Ranges
+##Gene names
+gnLength <- ceiling(log(ng) / log(26)) + 1
+
+## start values (even with MaxWidth the genes won't go beyond chromosome borders)
+gnStart <- unlist(mapply(sample, 
+                         lapply(chromlength, 
+                                function(x){(widthMax+1):(x-widthMax-1)}), 
+                         GeneNumberByChr, 
+                         list("replace" = TRUE)),
+                  use.names = FALSE) 
+
+#Gene widths
+gnWidth <- widthGenerator(ng, 
+                          maxWidth=widthMax, 
+                          minWidth=widthMin)
+
+GR <- GenomicRanges::GRanges(seqnames = gnChr,
+                             ranges = IRanges::IRanges(start = gnStart,
+                                                       width = gnWidth),
+                             strand = gnStrand)
+GenomeInfoDb::seqinfo(GR) <- GenomeInfoDb::Seqinfo(seqnames = chrNames,
+                                                   seqlengths = chromlength,
+                                                   isCircular = rep(FALSE, length(chrNames)),
+                                                   genome = "mock")  
+GR <- sort(sortSeqlevels(GR), ignore.strand = TRUE)
+names(GR) <- gnNames
+return(GR)
+}
+
+widthGenerator <- function(n, minWidth, maxWidth) {
+    if (maxWidth<=minWidth) stop("maxWidth should be < minWidth")
+    meanWidth <- minWidth + sqrt(maxWidth*minWidth) # take geometrical mean to limit the impact of high maxWidth
+    sdWidth <- floor((maxWidth-meanWidth)/3)
+    wdList <- round(rnorm(n, meanWidth, sdWidth))
+    isOutOfRange <- (wdList<minWidth | wdList>maxWidth)
+    while(any(isOutOfRange)) {
+        wdList[isOutOfRange] <- round(rnorm(sum(isOutOfRange), 
+                                            meanWidth, 
+                                            sdWidth))
+        isOutOfRange <- (wdList<minWidth | wdList>maxWidth)
+    }
+    return(wdList)
+}
+```
+
+```{r}
+p <- plotEmbedding(proj, name=c('surface.A0001-CD4'), colorBy = "ProteinExpressionMatrix"  ,rastr = T, embedding ='multivi_umap_se', size = 0.01, plotAs = 'points', log2Norm = F, quantCut = c(0.05, 0.95))
+p
+plotPDF(p, name='ADT_umap.pdf', ArchRProj = proj, addDOC = F, width=6, height=6)
+```
+add motifdeviaion
+```{r}
+library('BSgenome.Mmusculus.UCSC.mm10')
+if("Motif" %ni% names(proj@peakAnnotation)){
+    proj <- addMotifAnnotations(ArchRProj = proj, motifSet = "cisbp", name = "Motif", force = T)
+}
+
+proj <- addBgdPeaks(proj)
+
+proj <- addDeviationsMatrix(
+  ArchRProj = proj, 
+  peakAnnotation = "Motif",
+  force = TRUE, threads=6
+)
+```
+
+add coaccessiblity and peak to gene
+```{r}
+proj <- addCoAccessibility(
+    ArchRProj = proj,
+    reducedDims = "multivi", threads = 4, dimsToUse = 1:25
+)
+
+proj <- addPeak2GeneLinks(
+    ArchRProj = proj,
+    reducedDims = "multivi", threads = 4, dimsToUse = 1:25, useMatrix = 'GeneExpressionMatrix'
+)
+```
+
+
+removing cells to match thymus.se
+```{r}
+proj <- proj[proj$cellNamesRna %in% colnames(thymus.se), ]
+proj$clust67 <- paste0('C',thymus.se$clust2[match(proj$cellNamesRna, colnames(thymus.se))])
+proj$ct1 <- thymus.se$ct1[match(proj$cellNamesRna, colnames(thymus.se))]
+proj$ct2 <- thymus.se$ct2[match(proj$cellNamesRna, colnames(thymus.se))]
+```
+
+```{r}
+#add slingshot ptime 
+proj <- addSlingShotTrajectories(proj, name='sshot_treg', 
+                                 useGroups = c('C12', 'C24', 'C3', 'C7', 'C58'),
+                                 principalGroup = 'C12',
+                                 groupBy = 'clust67',
+                                 embedding  = 'multivi_umap_se')
+```
+
+```{r}
+sds.treg <- getSlingShotObject(proj, 
+                                 useGroups = c('C12', 'C24', 'C3', 'C7', 'C58', 'C30', 'C4','C28', 'C5'),
+                                 principalGroup = 'C12',
+                                 groupBy = 'clust67',
+                                 embedding  = 'multivi_umap_se')
+
+df <- cellData(sds.treg)[1][,1] %>% as.data.frame()
+df$col <-colnames(cellData(sds.treg)[2][,1])[apply(cellData(sds.treg)[2][,1],MARGIN =1, FUN=which.max)] %>% as.factor()
+curves <- slingCurves(sds.treg, as.df=T)
+colnames(df) <- c('x', 'y', 'col')
+colnames(curves) <- c('x', 'y', 'Order', 'Lineage')
+ggplot(df, aes(x=x, y=y))+geom_point(aes(color=col), size=1) + theme_classic() + geom_path(data = curves %>% arrange(Order),
+              aes(group = Lineage)) 
+```
+
+```{r}
+plotTrajectory(proj, embedding ='multivi_umap_se', name= 'sshot_treg.Curve1',  trajectory = 'sshot_treg.Curve1', colorBy ='cellColData') -> p
+plotPDF(p, name='treg_traj_slingshot.pdf', ArchRProj = proj, addDOC = F, width=8, height=8)
+```
+```{r}
+getSlingShotObject <- function(
+  ArchRProj = NULL,
+  useGroups = NULL,
+  principalGroup = NULL,
+  groupBy = NULL,
+  embedding = NULL,
+  reducedDims = NULL,
+  seed = 1
+  ){
+
+  set.seed(seed)
+
+  if(!is.null(embedding)){
+    rD <- getEmbedding(ArchRProj, embedding = embedding)
+  }else{
+    rD <- getReducedDims(ArchRProj, reducedDims = reducedDims)
+  }
+
+  groups <- getCellColData(ArchRProj, groupBy)
+
+  if(!is.null(useGroups)){
+    idx <- which(groups[,1] %in% useGroups)
+    rD <- rD[idx, , drop = FALSE]
+    groups <- groups[idx, , drop = FALSE]
+  }
+
+  sds <- slingshot(
+    data = rD, 
+    clusterLabels = groups[rownames(rD), ], 
+      start.clus = principalGroup
+  )
+
+  return(sds)
+}
+```
+
+```{r}
+traj.treg.rna  <- getTrajectory(ArchRProj = proj, name = 'sshot_treg.Curve1', useMatrix = "GeneExpressionMatrix", log2Norm = TRUE)
+#plotTrajectoryHeatmap(traj.treg.rna, labelTop =250, varCutOff = 0.95) -> traj.treg.rna.ht
+#plotPDF(traj.treg.rna.ht, name='treg_traj_slingshot_rna_ht.pdf', ArchRProj = proj, addDOC = F, width=10, height=45)
+
+traj.treg.adt  <- getTrajectory(ArchRProj = proj, name = 'sshot_treg.Curve1', useMatrix = "ProteinExpressionMatrix", log2Norm = F, scaleTo = NULL)
+#plotTrajectoryHeatmap(traj.treg.adt, labelTop =400, varCutOff = 0.50, scaleRows = T) -> traj.treg.adt.ht
+#plotPDF(traj.treg.adt.ht, name='treg_traj_slingshot_adt_ht.pdf', ArchRProj = proj, addDOC = F, width=10, height=20)
+
+traj.treg.motif  <- getTrajectory(ArchRProj = proj, name = 'sshot_treg.Curve1', useMatrix = "MotifMatrix", log2Norm = F, scaleTo = NULL, )
+#plotTrajectoryHeatmap(traj.treg.motif, labelTop =400, varCutOff = 0.60, scaleRows = T, useSeqnames = 'z') -> traj.treg.motif.ht
+#plotPDF(traj.treg.motif.ht, name='treg_traj_slingshot_motif_ht.pdf', ArchRProj = proj, addDOC = F, width=10, height=45)
+
+traj.treg.gs  <- getTrajectory(ArchRProj = proj, name = 'sshot_treg.Curve1', useMatrix =  "GeneScoreMatrix", log2Norm = T)
+#plotTrajectoryHeatmap(traj.treg.gs, labelTop =350, varCutOff = 0.98, scaleRows = T) -> traj.treg.gs.ht
+#plotPDF(traj.treg.gs.ht, name='treg_traj_slingshot_gs_ht.pdf', ArchRProj = proj, addDOC = F, width=10, height=45)
+```
+
+
+```{r}
+correlateTrajectories(traj.treg.gs, traj.treg.motif, corCutOff = 0, varCutOff1 = 0.8, varCutOff2 = 0.5) -> tmp.traj
+tmp.order <- tmp.traj$correlatedMappings %>% as.data.frame() %>%dplyr::filter(grepl('z:', name2))
+traj.treg.gs.1 <- traj.treg.gs[tmp.order$name1,]
+traj.treg.motif.1 <- traj.treg.motif[tmp.order$name2,]
+trajCombined <- traj.treg.gs.1
+assay(trajCombined, withDimnames = F) <- t(apply(assay(traj.treg.gs.1), 1, scale)) + t(apply(assay(traj.treg.motif.1), 1, scale))
+gs.mat <- plotTrajectoryHeatmap(trajCombined, returnMat = TRUE, varCutOff = 0)
+rowOrder <- match(rownames(traj.treg.gs.1), rownames(traj.treg.gs.1))
+ht1 <- plotTrajectoryHeatmap(traj.treg.gs.1,  pal = paletteContinuous(set = "horizonExtra"),  varCutOff = 0, rowOrder = rowOrder,labelRows = T,labelTop=200)
+ht2 <- plotTrajectoryHeatmap(traj.treg.motif.1, pal = paletteContinuous(set = "solarExtra"), varCutOff = 0, rowOrder = rowOrder,labelRows = T,labelTop=200)
+plotPDF(ht1+ht2, name = 'treg_traj_gs_motfi.pdf', ArchRProj = proj, width = 8, height = 15, addDOC = F)
+```
+```{r}
+correlateTrajectories(traj.treg.rna, traj.treg.motif, corCutOff = 0, varCutOff1 = 0.8, varCutOff2 = 0.5) -> tmp.traj
+tmp.order <- tmp.traj$correlatedMappings %>% as.data.frame() %>%dplyr::filter(grepl('z:', name2))
+traj.treg.rna.1 <- traj.treg.rna[tmp.order$name1,]
+traj.treg.motif.1 <- traj.treg.motif[tmp.order$name2,]
+trajCombined <- traj.treg.rna.1
+assay(trajCombined, withDimnames = F) <- t(apply(assay(traj.treg.rna.1), 1, scale)) + t(apply(assay(traj.treg.motif.1), 1, scale))
+rna.mat <- plotTrajectoryHeatmap(trajCombined, returnMat = TRUE, varCutOff = 0)
+rowOrder <- match(rownames(rna.mat), rownames(traj.treg.rna.1))
+ht1 <- plotTrajectoryHeatmap(traj.treg.rna.1,  pal = paletteContinuous(set = "horizonExtra"),  varCutOff = 0, rowOrder = rowOrder,labelTop = 200)
+ht2 <- plotTrajectoryHeatmap(traj.treg.motif.1, pal = paletteContinuous(set = "solarExtra"), varCutOff = 0, rowOrder = rowOrder, labelTop = 200)
+plotPDF(ht1+ht2, name = 'treg_traj_rna_motfi.pdf', ArchRProj = proj, width = 8, height = 15, addDOC = F)
+```
+
+```{r}
+getCellColData(proj ,select=c('clust67','sshot_treg.Curve1' )) %>% as.data.frame() %>% dplyr::filter(!is.na(sshot_treg.Curve1)) %>% dplyr::mutate( ints = cut( sshot_treg.Curve1,breaks = 100)) %>% group_by(ints, clust67) %>% dplyr::summarise(ncount=n())  %>% dplyr::mutate(per= prop.table(ncount)) %>% dplyr::group_by(ints) %>% ggplot( aes(x=ints, y=per, fill=clust67)) + 
+    geom_bar(position="stack", stat="identity") + scale_x_discrete(labels=1:100) + pretty_plot()+theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))  -> p
+ggsave('./data/thymus_atac/Plots/treg_traj_slingshot_cluster_ptime.pdf', p, width=15, height=6)
+```
+
+get diff genes between c18/36 vs tTreg
+```{r}
+diff.gene.c18.36.ttreg.se <- getMarkerFeatures(proj, groupBy = 'clust67', useGroups = c('C18', 'C36'), bgd=c('C7'), useMatrix = 'GeneExpressionMatrix', maxCells = 2000)
+
+diff.gene.c18.36.ttreg <- getMarkers(diff.gene.c18.36.ttreg.se, cutOff =  "FDR <= 0.05 & abs(Log2FC) >= 1")
+
+diff.gene.c18.36.ttreg$C18 %>% as.data.frame() %>% arrange(desc(Log2FC)) %>% write.csv('./output/diff.rna.c18.c7.csv', quote = F)
+diff.gene.c18.36.ttreg$C36 %>% as.data.frame() %>% arrange(desc(Log2FC))%>% write.csv('./output/diff.rna.c36.c7.csv', quote = F)
+plotDEgenes <- function(res){
+
+  EnhancedVolcano(res,
+                lab=res$name,
+                x='Log2FC',
+                y='FDR',
+                FCcutoff = 0.5,
+                pCutoff = 1e-2) -> p
+  p
+}
+pdf('./plots/diff.rna.c18.c7.volcano.pdf', height = 10, width = 12)
+plotDEgenes(diff.gene.c18.36.ttreg$C18)
+dev.off()
+
+pdf('./plots/diff.rna.c36.c7.volcano.pdf', height = 10, width = 12)
+plotDEgenes(diff.gene.c18.36.ttreg$C36)
+dev.off()
+```
+
